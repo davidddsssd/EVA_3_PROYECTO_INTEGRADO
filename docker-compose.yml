@@ -1,0 +1,103 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: kotoduo
+      POSTGRES_USER: kotoduo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backend/sql/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kotoduo -d kotoduo"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  mongodb:
+    image: mongo:7.0
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  postgres-test:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: kotoduo_test
+      POSTGRES_USER: kotoduo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_test_data:/var/lib/postgresql/data
+      - ./backend/sql/init.sql:/docker-entrypoint-initdb.d/001-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kotoduo -d kotoduo_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    profiles: ["test"]
+
+  backend:
+    build:
+      context: ./backend
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgres://kotoduo:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/kotoduo
+      MONGODB_URI: mongodb://mongodb:27017/kotoduo_audit
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Set JWT_REFRESH_SECRET in .env}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  backend-tests:
+    build:
+      context: ./backend
+      target: build
+    command: npm test -- --runInBand
+    environment:
+      NODE_ENV: test
+      PORT: 3001
+      DATABASE_URL: postgres://kotoduo:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres-test:5432/kotoduo_test
+      MONGODB_URI: mongodb://mongodb:27017/kotoduo_audit_test
+      JWT_ACCESS_SECRET: test-access-secret-that-is-long-enough-for-tests
+      JWT_REFRESH_SECRET: test-refresh-secret-that-is-long-enough-for-tests
+      FRONTEND_ORIGIN: http://localhost:5173
+    depends_on:
+      postgres-test:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    profiles: ["test"]
+
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
+  postgres_test_data:
+  mongo_data:

@@ -1,0 +1,71 @@
+Actúa como un Arquitecto de Software Senior y Especialista en Ciberseguridad.
+Construye el proyecto completo "Sistema Web para la Gestión y Trazabilidad de la Producción de Kotoduo" (arquitectura desacoplada) listo para ejecutar con Docker Compose y pasar una evaluación técnica en vivo.
+
+### 1. STACK TECNOLÓGICO OBLIGATORIO
+- **Frontend:** React 18 + Vite + TailwindCSS (PWA Mobile-First).
+- **Backend:** Node.js (v20 LTS) + Express + TypeScript + Zod (validación) + Helmet (CSP/headers) + Argon2 (hashing Argon2id) + JSON Web Tokens (JWT).
+- **Base de Datos Relacional:** PostgreSQL 16 (consultas parametrizadas con `pg` o Prisma/TypeORM, sin SQL injection).
+- **Base de Datos NoSQL:** MongoDB 7.0 (Mongoose) para bitácora inmutable `audit_logs`.
+- **Infraestructura:** Docker + Docker Compose (`docker-compose.yml` que levante `postgres`, `mongodb`, `backend` y `frontend`).
+
+### 2. ESTRUCTURA DE BASE DE DATOS
+#### PostgreSQL (3FN con integridad referencial):
+Crea un script `init.sql` y un script de `seed` con estas tablas exactas:
+- `usuario`: `id_usuario` (PK), `rut` (UNIQUE), `nombre`, `email` (UNIQUE), `password_hash` (Argon2id), `rol` CHECK IN (`OPERARIO`, `ENCARGADA`, `VENDEDOR`, `ADMIN_OPERATIVO`, `ADMIN_TI`), `activo` (BOOLEAN), `failed_attempts` (INT DEFAULT 0), `locked_until` (TIMESTAMP).
+- `cliente`: `id_cliente` (PK), `rut` (UNIQUE), `razon_social`, `telefono`, `email`.
+- `categoria_insumo`: `id_categoria` (PK), `nombre` (UNIQUE).
+- `insumo`: `id_insumo` (PK), `id_categoria` (FK ON DELETE RESTRICT), `codigo_sku` (UNIQUE), `nombre`, `stock_actual` NUMERIC(10,2) CHECK (`stock_actual >= 0`), `stock_minimo` NUMERIC(10,2), `unidad_medida`, `costo_unitario` NUMERIC(10,2).
+- `orden_trabajo`: `id_orden` (PK), `codigo_ot` (UNIQUE, ej: `OT-2026-00452`), `id_cliente` (FK ON DELETE RESTRICT), `id_vendedor` (FK), `id_operario_asignado` (FK), `linea_produccion` CHECK IN (`CONFECCION`, `BORDADO`, `SUBLIMACION`, `LETREROS`, `GRAN_FORMATO`), `estado` CHECK IN (`INGRESADA`, `EN_PROCESO`, `PAUSADA`, `TERMINADA`, `ENTREGADA`), `fecha_compromiso` (DATE), `material_cliente` (BOOLEAN DEFAULT FALSE), `created_at`.
+- `item_orden`: `id_item` (PK), `id_orden` (FK ON DELETE CASCADE), `descripcion`, `cantidad`, `precio_unitario`.
+- `consumo_insumo`: `id_consumo` (PK), `id_orden` (FK ON DELETE CASCADE), `id_insumo` (FK ON DELETE RESTRICT), `cantidad` NUMERIC(10,2) CHECK (`cantidad > 0`), `id_operario` (FK), `fecha_registro`.
+
+#### MongoDB (`audit_logs`):
+Colección append-only (no exponer endpoints de UPDATE ni DELETE). Cada documento debe guardar: `timestamp`, `event_type`, `actor` (`rut`, `nombre`, `rol`, `ip_address`), `entity` (`collection`, `relational_id`, `codigo_ot`), `changes` (`previous_state`, `new_state`), `context` (`linea_trabajo`, `materials_deducted`), y `integrity_hash` (SHA-256 calculado con el contenido del evento + hash anterior).
+
+### 3. REGLAS DE NEGOCIO Y SEGURIDAD (SECURITY BY DESIGN)
+- **Autenticación:** Login con email/password verificado con `argon2`. Access Token JWT (15 min) + Refresh Token en cookie `HttpOnly`, `SameSite=Strict`.
+- **Fuerza Bruta:** Si un usuario falla 5 veces seguidas el login, bloquear la cuenta por 15 minutos y devolver HTTP `429 Too Many Requests`.
+- **RBAC y Protección IDOR/BOLA:**
+  - `GET /api/v1/ordenes`: `OPERARIO` solo ve sus OTs asignadas; `ENCARGADA`, `VENDEDOR`, `ADMIN_OPERATIVO` ven todas.
+  - `POST /api/v1/ordenes`: Solo `ENCARGADA` y `VENDEDOR`.
+  - `PATCH /api/v1/ordenes/:id/estado`: Solo `OPERARIO` (verificando que la OT esté asignada a él, si no devolver `403 Forbidden`) y `ENCARGADA`. Validar body con **Zod**.
+  - `DELETE /api/v1/ordenes/:id`: Bloqueado para `OPERARIO` (`403 Forbidden`).
+  - `GET /api/v1/insumos`: Ocultar el campo `costo_unitario` en la respuesta JSON si el rol es `OPERARIO` o `VENDEDOR`.
+  - `POST /api/v1/insumos/ajuste`: Solo `ENCARGADA`.
+  - `GET /api/v1/auditoria/logs` y `/api/v1/usuarios`: Solo `ADMIN_TI` (y lectura para `ADMIN_OPERATIVO`).
+- **Transacción ACID de Stock:** Al cambiar estado de OT e informar consumo de insumo:
+  - Si `material_cliente === true`, omitir descuento de stock.
+  - Si `material_cliente === false`, abrir transacción en PostgreSQL: actualizar estado de OT, descontar `stock_actual` verificando que no quede negativo, insertar en `consumo_insumo`, hacer COMMIT y registrar evento asíncrono en MongoDB `audit_logs`. Devolver alerta si `stock_actual <= stock_minimo`.
+
+### 4. INTERFAZ FRONTEND (PWA MOBILE-FIRST)
+- **Tema:** Modo oscuro neutro (`#1E293B`) con alto contraste WCAG 2.1 AA. Botones táctiles de al menos `48px` de altura.
+- **Colores Kanban:** Por Iniciar/Ingresada (`#64748B`), En Proceso (`#2563EB`), Pausada/Alerta (`#DC2626`), Terminada (`#16A34A`).
+- **Modo "Taller / Alta Visibilidad":** Toggle en el tablero Kanban que aumenta el tamaño de fuente de las tarjetas a `20px` y agranda los botones de estado.
+- **Vistas necesarias:**
+  1. Login (con botones rápidos de relleno o credenciales visibles en dev para facilitar la demo).
+  2. Tablero Kanban de Taller (para Operario y Encargada) con modal para cambiar estado y declarar consumo de insumo (respetando switch `material_cliente`).
+  3. Gestión de Órdenes (crear nueva OT, asignar operario, ver estado).
+  4. Maestro de Insumos (tabla con indicador visual de `ALERTA_QUIEBRE` y ocultando `costo_unitario` según rol).
+  5. Visor de Auditoría Inmutable (lee desde MongoDB `audit_logs` mostrando el `integrity_hash`).
+
+### 5. DATOS DE PRUEBA (SEED AUTOMÁTICO)
+Al iniciar el backend, poblar automáticamente si está vacío:
+- Usuarios (contraseñas hasheadas con Argon2id):
+  - `operario@kotoduo.cl` / `Taller2026*` (Rol: `OPERARIO`)
+  - `bianca@kotoduo.cl` / `AdminKoto2026!` (Rol: `ENCARGADA`)
+  - `vendedor@kotoduo.cl` / `Ventas2026*` (Rol: `VENDEDOR`)
+  - `rene@kotoduo.cl` / `AdminOps2026!` (Rol: `ADMIN_OPERATIVO`)
+  - `admin@kotoduo.cl` / `SecAdmin2026!` (Rol: `ADMIN_TI`)
+- Insumos: Categorías `Hilos Industriales` y `Vinilos Adhesivos`. SKU `HIL-POLY-NEG` ("Hilo Poliéster Negro Bobina 5000m", stock: `15.00`, mínimo: `3.00`, costo: `4500`).
+- 4 Órdenes de Trabajo de ejemplo (incluyendo `OT-2026-00452` en línea `BORDADO` asignada al operario).
+
+### 6. SUITE DE PRUEBAS AUTOMATIZADAS (OBLIGATORIO)
+Crea pruebas ejecutables con **Jest + Supertest** en `/backend/tests/` que validen exactamente estos casos:
+- **CP-01:** Operario lista solo sus OTs asignadas.
+- **CP-02:** Descuento atómico de stock (de 15 a 13 bobinas en `HIL-POLY-NEG`) y registro en `consumo_insumo`.
+- **CP-03:** Intento de `DELETE /api/v1/ordenes/:id` o mutar OT ajena con token `OPERARIO` retorna `403 Forbidden`.
+- **CP-04:** 5 intentos fallidos de login bloquean la cuenta y el 6º retorna `429`.
+- **CP-05:** Transición de OT genera documento en MongoDB `audit_logs` con `integrity_hash`.
+- Incluye además un script básico de carga `load-test.js` para **k6** (CP-06) y un `README.md` paso a paso con los comandos exactos para levantar todo con Docker y correr los tests.
+
+Empieza creando la estructura de carpetas, el `docker-compose.yml` y el backend completo. Luego construye el frontend y finalmente ejecuta los tests para verificar que todo pase sin errores.
