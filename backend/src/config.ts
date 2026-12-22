@@ -8,7 +8,13 @@ const configSchema = z.object({
   MONGODB_URI: z.string().min(1),
   JWT_ACCESS_SECRET: z.string().min(32),
   JWT_REFRESH_SECRET: z.string().min(32),
-  FRONTEND_ORIGIN: z.string().url().default('http://localhost:5173')
-});
+  FRONTEND_ORIGIN: z.string().url().default('http://localhost:5173'),
+  COOKIE_SECURE: z.enum(['true', 'false']).optional()
+}).transform((environment) => ({
+  ...environment,
+  COOKIE_SECURE: environment.COOKIE_SECURE === undefined
+    ? environment.NODE_ENV === 'production'
+    : environment.COOKIE_SECURE === 'true'
+}));
 
 export const config = configSchema.parse(process.env);

@@ -33,21 +33,23 @@ const roleLabels: Record<Role, string> = {
   ADMIN_TI: 'Administrador TI'
 };
 
-const demoUsers: { user: User; subtitle: string; icon: string }[] = [
+type PersonaIconName = 'operator' | 'production' | 'admin';
+
+const demoUsers: { user: User; subtitle: string; icon: PersonaIconName }[] = [
   {
     user: { nombre: 'Operario de taller', email: 'operario@kotoduo.cl', rol: 'OPERARIO' },
-    subtitle: 'Mis trabajos y avance de producción',
-    icon: '⌁'
+    subtitle: 'Mis trabajos y avance de producción ↗',
+    icon: 'operator'
   },
   {
     user: { nombre: 'Encargado de producción', email: 'bianca@kotoduo.cl', rol: 'ENCARGADA' },
-    subtitle: 'Órdenes, equipos e inventario',
-    icon: '▦'
+    subtitle: 'Órdenes, equipos e inventario ↗',
+    icon: 'production'
   },
   {
     user: { nombre: 'Administrador', email: 'rene@kotoduo.cl', rol: 'ADMIN_OPERATIVO' },
-    subtitle: 'Control operativo, inventario y auditoría',
-    icon: '⌑'
+    subtitle: 'Control operativo, inventario y auditoría ↗',
+    icon: 'admin'
   }
 ];
 
@@ -57,7 +59,7 @@ const temporaryCredentials = import.meta.env.DEV ? [
   { label: 'Vendedor', email: import.meta.env.VITE_DEMO_VENDEDOR_EMAIL, password: import.meta.env.VITE_DEMO_VENDEDOR_PASSWORD },
   { label: 'Admin operativo', email: import.meta.env.VITE_DEMO_ADMIN_OPS_EMAIL, password: import.meta.env.VITE_DEMO_ADMIN_OPS_PASSWORD },
   { label: 'Admin TI', email: import.meta.env.VITE_DEMO_ADMIN_TI_EMAIL, password: import.meta.env.VITE_DEMO_ADMIN_TI_PASSWORD }
-] : [];
+].filter((account) => account.email && account.password) : [];
 
 function dayOffset(days: number): string {
   const date = new Date();
@@ -108,6 +110,25 @@ async function api<T>(path: string, token: string, init: RequestInit = {}): Prom
 function greeting(): string {
   const hour = new Date().getHours();
   return hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
+}
+
+function PersonaIcon({ name }: { name: PersonaIconName }) {
+  return (
+    <svg className="persona-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      {name === 'operator' && <>
+        <circle cx="12" cy="8" r="3.5" />
+        <path d="M5 20a7 7 0 0 1 14 0M8 5.5a4 4 0 0 1 8 0" />
+      </>}
+      {name === 'production' && <>
+        <rect x="4" y="4.5" width="16" height="15" rx="2.5" />
+        <path d="M8 9h8M8 13h3M15 13h1M8 16.5h8" />
+      </>}
+      {name === 'admin' && <>
+        <path d="M12 3.5 19 6v5.5c0 4.1-2.8 7.4-7 9-4.2-1.6-7-4.9-7-9V6l7-2.5Z" />
+        <path d="m9 12 2 2 4-4" />
+      </>}
+    </svg>
+  );
 }
 
 export default function App() {
@@ -291,10 +312,14 @@ export default function App() {
             </div>
             <div className="persona-list" aria-label="Perfiles de acceso">
               {demoUsers.map((persona) => (
-                <button className="persona-card" key={persona.user.rol} onClick={() => enterDemo(persona)}>
-                  <span className={`persona-icon persona-${persona.user.rol.toLowerCase()}`}>{persona.icon}</span>
+                <button
+                  type="button"
+                  className="persona-card group relative flex min-h-[96px] w-full items-center gap-4 overflow-hidden rounded-2xl border border-emerald-100 bg-white px-4 py-4 text-left shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-300 hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+                  key={persona.user.rol}
+                  onClick={() => enterDemo(persona)}
+                >
+                  <span className={`persona-icon persona-${persona.user.rol.toLowerCase()}`}><PersonaIcon name={persona.icon} /></span>
                   <span className="persona-copy"><strong>{persona.user.nombre}</strong><small>{persona.subtitle}</small></span>
-                  <span className="persona-arrow">↗</span>
                 </button>
               ))}
             </div>
@@ -306,7 +331,7 @@ export default function App() {
                   <p className="credential-note">Solo para desarrollo local. El inicio de sesión requiere que la API esté activa.</p>
                   <ul className="credential-list">
                     {temporaryCredentials.map((account) => (
-                      <li className="credential-item" key={account.email}>
+                      <li className="credential-item" key={account.label}>
                         <span className="credential-user"><strong>{account.label}</strong><small>{account.email}</small></span>
                         <code>{account.password}</code>
                         <button className="button button-outline" type="button" onClick={() => { setEmail(account.email); setPassword(account.password); }}>Usar</button>

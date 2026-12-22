@@ -17,6 +17,7 @@ POSTGRES_PASSWORD=$( [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToStrin
 JWT_ACCESS_SECRET=$( [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') )
 JWT_REFRESH_SECRET=$( [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N') )
 FRONTEND_ORIGIN=http://localhost:5173
+COOKIE_SECURE=true
 "@ | Set-Content -Encoding ascii .env
 ```
 
@@ -28,7 +29,9 @@ docker compose ps
 docker compose logs -f backend
 ```
 
-Abre `http://localhost:5173`; la interfaz usa la API mediante el proxy de Nginx. La API también responde en `http://localhost:3000/health`. Los puertos de bases de datos y aplicaciones quedan enlazados a `127.0.0.1`, no a todas las interfaces de red.
+Abre `http://localhost:5173`; la interfaz usa la API mediante el proxy de Nginx. La API también responde en `http://localhost:3000/health`. Los puertos quedan enlazados a `127.0.0.1`, no a todas las interfaces de red.
+
+`COOKIE_SECURE` controla el atributo `Secure` de la cookie de renovación y debe permanecer en `true` en producción con HTTPS. Desactivarlo para una demostración HTTP transmite credenciales y tokens sin cifrar; úsalo solo temporalmente y vuelve a `true` al cerrar la exposición.
 
 ### Acceso a una instancia EC2
 
@@ -39,6 +42,10 @@ ssh -i "C:\Users\david\Downloads\docker.pem" -L 5173:127.0.0.1:5173 ubuntu@54.88
 ```
 
 Mientras esa terminal siga abierta, visita `http://localhost:5173`. La conexión entre tu PC y EC2 va cifrada por SSH. Configura TLS y cambia las credenciales demo antes de permitir acceso público.
+
+### Exposición HTTP temporal para una demo
+
+La configuración normal mantiene los puertos enlazados a localhost. Si se autoriza una demo pública temporal, publica solo Nginx en `80:80`, configura `FRONTEND_ORIGIN=http://<IP_PUBLICA>` y `COOKIE_SECURE=false`; backend y bases de datos deben permanecer sin puertos publicados. HTTP transmite contraseñas y tokens sin cifrar, y las cuentas demo tienen credenciales conocidas. No uses esta configuración para producción. Después de la demo, vuelve a `127.0.0.1:5173:80`, `FRONTEND_ORIGIN=http://localhost:5173` y `COOKIE_SECURE=true`, y recrea los servicios.
 
 PostgreSQL inicializa el esquema y el backend inserta automáticamente los datos demo cuando arranca. Las credenciales de demostración son solo para pruebas y no deben usarse en un entorno público.
 
@@ -52,7 +59,7 @@ PostgreSQL inicializa el esquema y el backend inserta automáticamente los datos
 
 En la pantalla de acceso puedes elegir Operario, Encargada o Vendedor para abrir una demo interactiva sin iniciar sesión ni conectar la API. Sus órdenes e insumos son datos de muestra y los cambios solo viven durante esa sesión; usa el formulario de inicio de sesión para probar la integración real.
 
-Usa valores distintos y aleatorios de al menos 32 caracteres para `POSTGRES_PASSWORD`, `JWT_ACCESS_SECRET` y `JWT_REFRESH_SECRET`. El refresh JWT se entrega exclusivamente en una cookie `HttpOnly`, `SameSite=Strict`.
+Usa valores distintos y aleatorios de al menos 32 caracteres para `POSTGRES_PASSWORD`, `JWT_ACCESS_SECRET` y `JWT_REFRESH_SECRET`. El refresh JWT se entrega exclusivamente en una cookie `HttpOnly`, `SameSite=Strict` y, en producción, `Secure`.
 
 ## Esquema y seed manual
 
